@@ -219,6 +219,11 @@ sessions can add `--resume`. Explicit non-Auto modes require omitting
 decisions to native policy (a review already in flight still applies its
 verdict). Existing deny/ask rules remain effective.
 
+Effort defaults to the server's choice for its model. Set your own with
+`--effort low|medium|high|xhigh|max` or the menu's Effort setting (also used by
+`ggrun-client start`). A current ggrun server sends a level the model's chat
+template does not support as the nearest one it does.
+
 For goals, use Anthropic's native controller inside Claude:
 
 ```text
