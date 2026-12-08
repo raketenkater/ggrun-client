@@ -120,7 +120,8 @@ func usage() {
   ggrun-client connect URL [--name default] [--allow-http] [--token-stdin]
   ggrun-client doctor [--name default]
   ggrun-client customize --name default --file FILE.json
-  ggrun-client claude [--connection default] [--resume [SESSION_ID]] [--local-controls] [-- CLAUDE_ARGS...]
+  ggrun-client claude [--connection default] [--resume [SESSION_ID]] [--local-controls] [--effort LEVEL] [-- CLAUDE_ARGS...]
+  Effort: low, medium, high, xhigh or max; the server uses the nearest level the model supports
   In Claude: /goal CONDITION, /goal, /goal clear
   Optional client controller: claude --goal-only --goal-file GOAL.md
   Optional extra ggrun tool reviewer: --tool-review (--local-controls alias)

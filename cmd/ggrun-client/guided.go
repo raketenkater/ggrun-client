@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -151,6 +152,11 @@ func guidedStart(in *bufio.Reader, out io.Writer) error {
 	answer := strings.ToLower(ask("Enable extra ggrun tool review? Native permissions remain active (y/N)", "N"))
 	if answer == "y" || answer == "yes" {
 		args = append(args, "--tool-review", "--control-timeout", "30m")
+	}
+	// The menu's Effort setting applies here too (before --resume, which takes
+	// the next bare word as a session ID).
+	if e := loadSettings().Effort; slices.Contains(effortLevels, e) {
+		args = append(args, "--effort", e)
 	}
 	if path, perr := sessionPath(name); perr == nil {
 		if _, rerr := resumedSession(path, "", p); rerr == nil {

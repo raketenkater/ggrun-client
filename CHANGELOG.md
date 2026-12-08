@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `--effort low|medium|high|xhigh|max` and a menu Effort setting choose Claude
+  Code's effort; without one, the server's default for its model applies.
+
 ## v0.1.0-alpha.8 — 2026-11-06
 
 - `ggrun-client` with no arguments opens a menu: servers with live status,

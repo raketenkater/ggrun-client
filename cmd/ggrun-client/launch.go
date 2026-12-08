@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -116,6 +117,28 @@ type launchOptions struct {
 	controlTimeout          time.Duration
 	goalFile                string
 	goalOnly, noToolReview  bool
+	effort                  string
+}
+
+// effortLevels are the Claude Code effort levels a user may choose. The server
+// maps a level the model's chat template does not accept onto the nearest one
+// it does, so any of these is safe on every model.
+var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// withEffort sets the user's effort over the server default and any inherited
+// CLAUDE_CODE_EFFORT_LEVEL. An empty effort leaves env unchanged.
+func withEffort(env []string, effort string) []string {
+	if effort == "" {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		// Windows variable names are case-insensitive.
+		if key, _, _ := strings.Cut(kv, "="); !strings.EqualFold(key, "CLAUDE_CODE_EFFORT_LEVEL") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "CLAUDE_CODE_EFFORT_LEVEL="+effort)
 }
 
 func launchOptionsFor(args []string) (launchOptions, error) {
@@ -131,6 +154,12 @@ func launchOptionsFor(args []string) (launchOptions, error) {
 				return o, fmt.Errorf("--connection requires a name")
 			}
 			o.name = args[i]
+		case "--effort":
+			i++
+			if i == len(args) || !slices.Contains(effortLevels, args[i]) {
+				return o, fmt.Errorf("--effort requires one of %s", strings.Join(effortLevels, ", "))
+			}
+			o.effort = args[i]
 		case "--install-claude":
 			o.installClaude = true
 		case "--allow-untested-claude":
@@ -412,6 +441,7 @@ func launch(args []string) error {
 	if err != nil {
 		return err
 	}
+	cmd.Env = withEffort(cmd.Env, o.effort)
 	// ggrun routes separate Claude Code classifier requests. Local model
 	// responses do not carry the Anthropic server-side safeguard verdict.
 	if _, configured := os.LookupEnv("CLAUDE_CODE_AUTO_MODE_SERVER"); !configured {

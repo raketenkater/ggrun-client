@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ type clientSettings struct {
 	Timeout       string `json:"timeout"`
 	AllowUntested bool   `json:"allow_untested,omitempty"`
 	Server        string `json:"server,omitempty"` // last selected connection
+	Effort        string `json:"effort,omitempty"` // "" = the server's default for its model
 }
 
 var timeoutChoices = []string{"10m", "30m", "60m"}
@@ -241,6 +243,9 @@ func (m *tuiModel) launchArgs(conn string, resume bool) []string {
 	if m.settings.AllowUntested {
 		args = append(args, "--allow-untested-claude")
 	}
+	if slices.Contains(effortLevels, m.settings.Effort) {
+		args = append(args, "--effort", m.settings.Effort)
+	}
 	if resume {
 		args = append(args, "--resume")
 	}
@@ -343,6 +348,15 @@ func (m *tuiModel) rebuild() {
 				m.settings.Controls = false
 			}
 		}
+		saveSettings(m.settings)
+		return nil
+	})
+	effort := "server default"
+	if slices.Contains(effortLevels, m.settings.Effort) {
+		effort = m.settings.Effort
+	}
+	add("Effort: "+effort, func(m *tuiModel) tea.Cmd {
+		m.settings.Effort = nextEffort(m.settings.Effort)
 		saveSettings(m.settings)
 		return nil
 	})
@@ -639,4 +653,13 @@ func runTUI() error {
 			return nil
 		}
 	}
+}
+
+// nextEffort cycles server default -> low -> ... -> max -> server default.
+func nextEffort(current string) string {
+	i := slices.Index(effortLevels, current)
+	if i+1 < len(effortLevels) {
+		return effortLevels[i+1]
+	}
+	return ""
 }
