@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A custom `command` status line no longer hides the server progress
+  line: both show, yours first, joined by " | ".
+
 - `--effort low|medium|high|xhigh|max` and a menu Effort setting choose Claude
   Code's effort; without one, the server's default for its model applies.
 

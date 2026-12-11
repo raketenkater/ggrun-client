@@ -1,14 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -32,24 +37,83 @@ type routerStatus struct {
 const lostAfter = 20 * time.Second
 
 func status(args []string) error {
-	// Best-effort status: bounded, authenticated, never runs a model probe.
-	var name, statePath string
-	rest := args
-	for i := 0; i < len(rest); i++ {
-		if rest[i] == "--relay-state" && i+1 < len(rest) {
-			statePath = rest[i+1]
-			rest = append(append([]string{}, rest[:i]...), rest[i+2:]...)
-			break
+	return statusTo(args, os.Stdin, os.Stdout)
+}
+
+// takeFlag removes "--flag value" from args.
+func takeFlag(args []string, flag string) (string, []string) {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			return args[i+1], append(append([]string{}, args[:i]...), args[i+2:]...)
 		}
 	}
+	return "", args
+}
+
+// statusTo prints ggrun's status line. With --wrap-command the user's own
+// status-line command also runs on the same stdin (Claude's session JSON); its
+// output comes first, then ggrun's line: joined by " | " when the user's output
+// is a single line, otherwise ggrun's line goes on its own last line.
+func statusTo(args []string, in io.Reader, out io.Writer) error {
+	statePath, rest := takeFlag(args, "--relay-state")
+	wrap, rest := takeFlag(rest, "--wrap-command")
+	if b64, r := takeFlag(rest, "--wrap-command-b64"); b64 != "" {
+		rest = r
+		if b, err := base64.RawURLEncoding.DecodeString(b64); err == nil {
+			wrap = string(b)
+		}
+	}
+	var user chan string
+	if wrap != "" {
+		stdin, _ := io.ReadAll(io.LimitReader(in, 4<<20))
+		user = make(chan string, 1)
+		go func() { user <- runUserStatus(wrap, stdin, userStatusTimeout) }()
+	}
+	line := ggrunStatus(rest, statePath)
+	if user != nil {
+		if u := <-user; u != "" {
+			if strings.Contains(u, "\n") {
+				line = u + "\n" + line
+			} else {
+				line = u + " | " + line
+			}
+		}
+	}
+	fmt.Fprintln(out, line)
+	return nil
+}
+
+const userStatusTimeout = 1500 * time.Millisecond
+
+// runUserStatus runs the user's command through the platform shell with the
+// session JSON on stdin. Any failure or timeout yields "".
+func runUserStatus(command string, stdin []byte, timeout time.Duration) string {
+	// The command runs in its own process group, so a signal that stops this
+	// process must also stop the command.
+	sctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	ctx, cancel := context.WithTimeout(sctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, statusShell(command)[0], statusShell(command)[1:]...)
+	var buf bytes.Buffer
+	cmd.Stdin = bytes.NewReader(stdin)
+	cmd.Stdout = &buf
+	setProcessGroup(cmd)
+	cmd.WaitDelay = 200 * time.Millisecond
+	if cmd.Run() != nil {
+		return ""
+	}
+	return strings.TrimRight(buf.String(), "\r\n")
+}
+
+func ggrunStatus(rest []string, statePath string) string {
 	name, err := nameFlag("status", rest)
 	if err != nil {
-		return err
+		return "ggrun: status unavailable"
 	}
 	c, err := load(name)
 	if err != nil {
-		fmt.Println("ggrun: reconnect needed")
-		return nil
+		return "ggrun: reconnect needed"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
@@ -80,8 +144,7 @@ func status(args []string) error {
 			current = resolved
 		}
 	}
-	fmt.Println(statusLine(sp, rt, reqErr, rs, time.Now(), current))
-	return nil
+	return statusLine(sp, rt, reqErr, rs, time.Now(), current)
 }
 
 func statusGet(ctx context.Context, c connection, path string, out any) (int, error) {

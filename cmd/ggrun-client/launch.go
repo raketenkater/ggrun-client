@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -517,20 +518,8 @@ func clientArgs(extra []string, name string, p clientkit.Profile, relayState str
 		if p.Policy.WorkflowHook {
 			settings["hooks"] = map[string]any{"PreToolUse": []any{map[string]any{"matcher": "Workflow", "hooks": []any{hook}}}}
 		}
-		if !customStatusLine() && os.Getenv("GGRUN_CLAUDE_PROGRESS") != "0" {
-			// Status-line commands use the platform's normal shell.
-			parts := []string{exe, "status", "--name", name}
-			if relayState != "" {
-				parts = append(parts, "--relay-state", relayState)
-			}
-			statusCommand := shellCommand(parts...)
-			if runtime.GOOS == "windows" {
-				statusCommand = `"` + exe + `" status --name ` + name
-				if relayState != "" {
-					statusCommand += ` --relay-state "` + relayState + `"`
-				}
-			}
-			settings["statusLine"] = map[string]any{"type": "command", "command": statusCommand, "refreshInterval": 2, "padding": 0}
+		if sl, yield := composedStatusLine(exe, name, relayState); !yield && os.Getenv("GGRUN_CLAUDE_PROGRESS") != "0" {
+			settings["statusLine"] = sl
 		}
 		b, err := json.Marshal(settings)
 		if err != nil {
@@ -570,15 +559,67 @@ func shellCommand(parts ...string) string {
 	}
 	return prefix + strings.Join(out, " ")
 }
-func customStatusLine() bool {
-	var files []string
-	if home, err := os.UserHomeDir(); err == nil {
-		files = append(files, filepath.Join(home, ".claude", "settings.json"))
+
+// composedStatusLine builds the statusLine for --settings. A user statusLine of
+// type "command" is wrapped so both lines show; any other custom type yields
+// (yield=true) and is left alone.
+func composedStatusLine(exe, name, relayState string) (sl map[string]any, yield bool) {
+	user, custom := userStatusLine()
+	u := map[string]any{}
+	if custom {
+		if json.Unmarshal(user, &u) != nil || u["type"] != "command" {
+			return nil, true
+		}
+		if c, _ := u["command"].(string); strings.TrimSpace(c) == "" {
+			return nil, true
+		}
 	}
+	userCommand, _ := u["command"].(string)
+	// Status-line commands use the platform's normal shell.
+	parts := []string{exe, "status", "--name", name}
+	if relayState != "" {
+		parts = append(parts, "--relay-state", relayState)
+	}
+	var cmd string
+	if runtime.GOOS == "windows" {
+		cmd = `"` + exe + `" status --name ` + name
+		if relayState != "" {
+			cmd += ` --relay-state "` + relayState + `"`
+		}
+		if custom {
+			// base64 avoids shell-specific quoting of an arbitrary command.
+			cmd += " --wrap-command-b64 " + base64.RawURLEncoding.EncodeToString([]byte(userCommand))
+		}
+	} else {
+		if custom {
+			parts = append(parts, "--wrap-command", userCommand)
+		}
+		cmd = shellCommand(parts...)
+	}
+	// Keep the user's other keys (padding, refreshInterval, ...); only the
+	// command is replaced.
+	u["type"], u["command"] = "command", cmd
+	if _, ok := u["padding"]; !ok {
+		u["padding"] = 0
+	}
+	if _, ok := u["refreshInterval"]; !ok {
+		u["refreshInterval"] = 2
+	}
+	return u, false
+}
+
+// userStatusLine returns the effective user statusLine. Later files win, the
+// same order Claude Code applies: user, then project, then project-local.
+func userStatusLine() (json.RawMessage, bool) {
+	// CLAUDE_CONFIG_DIR replaces ~/.claude in Claude Code.
+	var files []string
 	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
 		files = append(files, filepath.Join(d, "settings.json"))
+	} else if home, err := os.UserHomeDir(); err == nil {
+		files = append(files, filepath.Join(home, ".claude", "settings.json"))
 	}
 	files = append(files, filepath.Join(".claude", "settings.json"), filepath.Join(".claude", "settings.local.json"))
+	var found json.RawMessage
 	for _, path := range files {
 		b, err := os.ReadFile(path)
 		if err != nil {
@@ -587,11 +628,11 @@ func customStatusLine() bool {
 		var m map[string]json.RawMessage
 		if json.Unmarshal(b, &m) == nil {
 			if v, ok := m["statusLine"]; ok && string(v) != "null" {
-				return true
+				found = v
 			}
 		}
 	}
-	return false
+	return found, found != nil
 }
 func workflowHook(in io.Reader, out io.Writer) error {
 	var input struct {
